@@ -1,0 +1,309 @@
+{
+  "name": "Automated Competitor Intelligence Digest",
+  "nodes": [
+    {
+      "parameters": {
+        "url": "={{ $json.url }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.rssFeedRead",
+      "typeVersion": 1.2,
+      "position": [
+        -1344,
+        -336
+      ],
+      "id": "c37ad324-19c2-4b36-b6db-fdb806a5502f",
+      "name": "RSS Read",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Loop over input items and add a new field called 'myNewField' to the JSON of each one\n\nreturn [\n  { json: { url: \"https://openai.com/blog/rss.xml\", competitor: \"OpenAI\" } },\n  { json: { url: \"https://huggingface.co/blog/feed.xml\", competitor: \"Hugging Face\" } },\n  { json: { url: \"https://raw.githubusercontent.com/taobojlen/anthropic-rss-feed/main/anthropic_news_rss.xml\", competitor: \"Anthropic\" } },\n  { json: { url: \"https://feeds.feedburner.com/blogspot/gJZg\", competitor: \"Google DeepMind\" } },\n  { json: { url: \"https://blog.langchain.dev/rss/\", competitor: \"LangChain\" } },\n  { json: { url: \"https://www.microsoft.com/en-us/research/blog/feed/\", competitor: \"Microsoft Research\" } }\n];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1536,
+        -336
+      ],
+      "id": "9e71192a-6435-41fe-a58f-5c46ba762c72",
+      "name": "Feed URLs",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const oneDayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);\n\nfunction sanitize(text) {\n  if (!text) return \"\";\n  return text\n    .replace(/[\\r\\n\\t]/g, ' ')\n    .replace(/[^\\x20-\\x7E]/g, '')\n    .replace(/\"/g, \"'\")\n    .trim();\n}\n\nfunction getCompetitor(link) {\n  if (!link) return \"Unknown\";\n  if (link.includes('openai.com')) return 'OpenAI';\n  if (link.includes('huggingface.co')) return 'Hugging Face';\n  if (link.includes('anthropic.com')) return 'Anthropic';\n  if (link.includes('deepmind') || link.includes('blogspot') || link.includes('googleblog')) return 'Google DeepMind';\n  if (link.includes('langchain')) return 'LangChain';\n  if (link.includes('microsoft.com')) return 'Microsoft Research';\n  return \"Unknown\";\n}\n\nreturn $input.all()\n  .filter(item => {\n    if (item.json.error) return false;\n    const published = new Date(item.json.pubDate || item.json.isoDate);\n    return published > oneDayAgo;\n  })\n  .map(item => ({\n    json: {\n      title: sanitize(item.json.title),\n      link: item.json.link,\n      published: item.json.pubDate || item.json.isoDate,\n      description: sanitize(item.json.contentSnippet || item.json.summary || \"\"),\n      competitor: getCompetitor(item.json.link)\n    }\n  }));\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1136,
+        -336
+      ],
+      "id": "4ebd0f3a-a398-440b-a381-cc73c84c723c",
+      "name": "Clean Articles"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.anthropic.com/v1/messages",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-api-key",
+              "value": "YOUR_ANTHROPIC_API_KEY_HERE"
+            },
+            {
+              "name": "anthropic-version",
+              "value": "2023-06-01"
+            },
+            {
+              "name": "content-type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "=\n{\n  \"model\": \"claude-haiku-4-5-20251001\",\n  \"max_tokens\": 1024,\n  \"messages\": [\n    {\n      \"role\": \"user\",\n      \"content\": \"You are a competitor intelligence analyst. Analyse this article and return ONLY valid JSON, no explanation.\\n\\nArticle title: {{ $json.title }}\\nMonitored competitor (use this exact name): {{ $json.competitor }}\\nSummary: {{ $json.description }}\\n\\nReturn this exact structure:\\n{\\\"summary\\\": [\\\"bullet 1\\\", \\\"bullet 2\\\", \\\"bullet 3\\\"], \\\"category\\\": \\\"Product | Pricing | Hiring | Other\\\", \\\"competitor\\\": \\\"{{ $json.competitor }}\\\"}\"\n    }\n  ]\n}\n",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        -928,
+        -336
+      ],
+      "id": "37bb5dc7-ee52-42fc-a88d-9e2daa08e53b",
+      "name": "Claude Summarise"
+    },
+    {
+      "parameters": {
+        "jsCode": "return $input.all()\n  .filter(item => item.json.content && item.json.content[0])\n  .map((item, index) => {\n    let text = item.json.content[0].text;\n    \n    text = text.replace(/```json\\n?/g, '').replace(/```\\n?/g, '').trim();\n    \n    let parsed;\n    try {\n      parsed = JSON.parse(text);\n    } catch(e) {\n      return null;\n    }\n    \n    if (!parsed.summary || parsed.summary.length === 0) return null;\n    \n    // Use index to match back to correct Clean Articles item\n    const originalItem = $('Clean Articles').all()[index];\n    parsed.competitor = originalItem?.json?.competitor || \"Unknown\";\n    parsed.link = originalItem?.json?.link || \"\";\n    parsed.published = originalItem?.json?.published || \"\";\n    \n    return { json: parsed };\n  })\n  .filter(item => item !== null);\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -720,
+        -336
+      ],
+      "id": "57b26d1e-1847-49c3-91ba-41bfe6b56144",
+      "name": "Extract Summary"
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_GOOGLE_SHEET_ID_HERE",
+          "mode": "list",
+          "cachedResultName": "Competitor Intelligence",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/YOUR_GOOGLE_SHEET_ID_HERE/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Sheet1",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/YOUR_GOOGLE_SHEET_ID_HERE/edit#gid=0"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Date": "={{ new Date().toISOString().split('T')[0] }}",
+            "Competitor": "={{ $json.competitor }}",
+            "Category": "={{ $json.category }}",
+            "Bullet 1": "=\t{{ $json.summary[0] }}",
+            "Bullet 2": "={{ $json.summary[1] }}",
+            "Bullet 3": "=\t{{ $json.summary[2] }}",
+            "Link": "={{ $json.link }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "Date",
+              "displayName": "Date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Competitor",
+              "displayName": "Competitor",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Category",
+              "displayName": "Category",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Bullet 1",
+              "displayName": "Bullet 1",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Bullet 2",
+              "displayName": "Bullet 2",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Bullet 3",
+              "displayName": "Bullet 3",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Link",
+              "displayName": "Link",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        -512,
+        -336
+      ],
+      "id": "c311af9a-5851-4e80-828a-da5efe37788b",
+      "name": "Append row in sheet",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "Xds2AOuw6zhuNj8J",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "triggerAtHour": 8
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        -1760,
+        -336
+      ],
+      "id": "25083a90-f270-41e2-be8e-26edb9353055",
+      "name": "Schedule Trigger"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "RSS Read": {
+      "main": [
+        [
+          {
+            "node": "Clean Articles",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Feed URLs": {
+      "main": [
+        [
+          {
+            "node": "RSS Read",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Clean Articles": {
+      "main": [
+        [
+          {
+            "node": "Claude Summarise",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Claude Summarise": {
+      "main": [
+        [
+          {
+            "node": "Extract Summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Summary": {
+      "main": [
+        [
+          {
+            "node": "Append row in sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Schedule Trigger": {
+      "main": [
+        [
+          {
+            "node": "Feed URLs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "332d1c1f-4f19-442c-a4a5-4ba7d16e1dda",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "13bd2b25866834976211b871652dd0ee6dbf011e2713f6097ee0331fdd6c619e"
+  },
+  "id": "0OVq2L4DpbpRnSzD",
+  "tags": []
+}
