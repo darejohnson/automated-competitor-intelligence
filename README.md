@@ -143,8 +143,18 @@ Automation_1/
 
 ---
 
+## Deployment
+
+This project runs in production on Oracle Cloud Free Tier:
+
+- **Server:** ARM VM (Ubuntu 22.04) — permanently free, always on
+- **Process manager:** PM2 — keeps n8n running and auto-restarts on server reboot
+- **Result:** Scheduled workflows fire daily and weekly with no PC required
+
+---
+
 ## About This Project
 
-One of a series of AI automation projects built to demonstrate real-world workflow automation skills using n8n, LLM APIs, and cloud integrations.
+One of the series of AI automation projects built to demonstrate real-world workflow automation skills using n8n, LLM APIs, and cloud integrations.
 
 **Skills demonstrated:** n8n workflow design, REST API integration, RSS data pipelines, OAuth2 authentication, LLM prompt engineering, Google Sheets automation, scheduled delivery systems.
